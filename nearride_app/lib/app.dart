@@ -9,13 +9,23 @@ import 'features/auth/presentation/login_screen.dart';
 import 'features/auth/presentation/register_screen.dart';
 import 'features/favourites/presentation/favourites_screen.dart';
 import 'features/home/presentation/home_screen.dart';
-import 'features/listings/presentation/listing_details_screen.dart';
 import 'features/legal/presentation/legal_screen.dart';
+import 'features/listings/presentation/listing_details_screen.dart';
 import 'features/onboarding/presentation/launch_screen.dart';
 import 'features/onboarding/presentation/onboarding_screen.dart';
-import 'features/provider/presentation/provider_screen.dart';
 import 'features/profile/presentation/profile_screen.dart';
+import 'features/provider/presentation/create_listing_screen.dart';
+import 'features/provider/presentation/provider_screen.dart';
 import 'features/search/presentation/search_screen.dart';
+
+Future<String?> _requireAuth(BuildContext context, GoRouterState state) async {
+  final accessToken = await const TokenStore().access();
+  if (accessToken != null && accessToken.isNotEmpty) return null;
+  return Uri(
+    path: '/login',
+    queryParameters: {'redirect': state.matchedLocation},
+  ).toString();
+}
 
 final router = GoRouter(initialLocation: '/launch', routes: [
   GoRoute(path: '/launch', builder: (_, __) => const LaunchScreen()),
@@ -32,14 +42,7 @@ final router = GoRouter(initialLocation: '/launch', routes: [
   GoRoute(path: '/search', builder: (_, __) => const SearchScreen()),
   GoRoute(
     path: '/favourites',
-    redirect: (_, state) async {
-      final accessToken = await const TokenStore().access();
-      if (accessToken != null && accessToken.isNotEmpty) return null;
-      return Uri(
-        path: '/login',
-        queryParameters: {'redirect': state.matchedLocation},
-      ).toString();
-    },
+    redirect: _requireAuth,
     builder: (_, __) => const FavouritesScreen(),
   ),
   GoRoute(
@@ -65,26 +68,17 @@ final router = GoRouter(initialLocation: '/launch', routes: [
           )),
   GoRoute(
     path: '/provider',
-    redirect: (_, state) async {
-      final accessToken = await const TokenStore().access();
-      if (accessToken != null && accessToken.isNotEmpty) return null;
-      return Uri(
-        path: '/login',
-        queryParameters: {'redirect': state.matchedLocation},
-      ).toString();
-    },
+    redirect: _requireAuth,
     builder: (_, __) => const ProviderScreen(),
   ),
   GoRoute(
+    path: '/provider/new',
+    redirect: _requireAuth,
+    builder: (_, __) => const CreateListingScreen(),
+  ),
+  GoRoute(
     path: '/admin/listings',
-    redirect: (_, state) async {
-      final accessToken = await const TokenStore().access();
-      if (accessToken != null && accessToken.isNotEmpty) return null;
-      return Uri(
-        path: '/login',
-        queryParameters: {'redirect': state.matchedLocation},
-      ).toString();
-    },
+    redirect: _requireAuth,
     builder: (_, __) => const AdminListingsScreen(),
   ),
 ]);

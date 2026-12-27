@@ -1,13 +1,12 @@
-import 'dart:io';
-
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:image_picker/image_picker.dart';
 
-import '../../../core/services/location_service.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../shared/providers/providers.dart';
+import '../../../shared/widgets/state_views.dart';
 
 class ProviderScreen extends ConsumerStatefulWidget {
   const ProviderScreen({super.key});
@@ -17,840 +16,595 @@ class ProviderScreen extends ConsumerStatefulWidget {
 }
 
 class _ProviderScreenState extends ConsumerState<ProviderScreen> {
-  int step = 0;
-  final formKey = GlobalKey<FormState>();
-
-  // Form Fields
-  String type = 'vehicle_with_driver';
-  int? categoryId = 3; // Default Car category
-  final title = TextEditingController();
-  final description = TextEditingController();
-  final manufacturer = TextEditingController();
-  final model = TextEditingController();
-  final vehicleNumber = TextEditingController();
-  final driverLicenseNumber = TextEditingController();
-  final year = TextEditingController();
-  final passengerCapacity = TextEditingController();
-  final loadCapacity = TextEditingController();
-  final startingPrice = TextEditingController();
-  String priceUnit = 'negotiable';
-  bool hasAirConditioning = true;
-  bool longDistanceAvailable = true;
-  final area = TextEditingController();
-  String? profilePhone;
-  String? profileWhatsapp;
-  bool providerProfileComplete = false;
-  bool loadingProfileContacts = true;
-
-  double? lat;
-  double? lng;
-  bool fetchingLocation = false;
-  String? locationStatus;
-
-  List<XFile> selectedImages = [];
-  XFile? driverPhoto;
-  bool loading = false;
+  bool loading = true;
   String? error;
+  bool profileComplete = false;
+  bool isAvailable = true;
+  bool updatingAvailability = false;
+  Map<String, dynamic> stats = const {};
+  List<Map<String, dynamic>> listings = const [];
+  String? busyId;
 
   @override
   void initState() {
     super.initState();
-    loadProfileContacts();
-    detectLocation();
+    load();
   }
 
-  @override
-  void dispose() {
-    title.dispose();
-    description.dispose();
-    manufacturer.dispose();
-    model.dispose();
-    vehicleNumber.dispose();
-    driverLicenseNumber.dispose();
-    year.dispose();
-    passengerCapacity.dispose();
-    loadCapacity.dispose();
-    startingPrice.dispose();
-    area.dispose();
-    super.dispose();
-  }
-
-  bool get profileContactsValid =>
-      RegExp(r'^07\d{8}$').hasMatch(profilePhone ?? '') &&
-      RegExp(r'^07\d{8}$').hasMatch(profileWhatsapp ?? '');
-
-  Future<void> loadProfileContacts() async {
-    try {
-      final response = await ref.read(apiProvider).dio.get('/auth/me');
-      final providerResponse =
-          await ref.read(apiProvider).dio.get('/provider/profile');
-      final user = Map<String, dynamic>.from(response.data['data'] as Map);
-      final provider = providerResponse.data['data'];
-      if (mounted) {
-        setState(() {
-          profilePhone = user['phone'] as String?;
-          profileWhatsapp = user['whatsappNumber'] as String?;
-          providerProfileComplete = provider is Map &&
-              (provider['completedProfile'] == true ||
-                  provider['completedProfile'] == 1);
-        });
-      }
-    } catch (exception) {
-      if (exception is DioException && exception.response?.statusCode == 401) {
-        if (mounted) context.go('/login?redirect=%2Fprovider');
-        return;
-      }
-      if (mounted) setState(() => error = messageFor(exception));
-    } finally {
-      if (mounted) setState(() => loadingProfileContacts = false);
-    }
-  }
-
-  Future<void> editProfileContacts() async {
-    await context.push('/profile');
-    if (mounted) {
-      setState(() => loadingProfileContacts = true);
-      await loadProfileContacts();
-    }
-  }
-
-  Future<void> detectLocation() async {
-    setState(() {
-      fetchingLocation = true;
-      locationStatus = null;
-    });
-    final result = await LocationService().current();
-    if (mounted) {
-      setState(() {
-        fetchingLocation = false;
-        if (result.position != null) {
-          lat = result.position!.latitude;
-          lng = result.position!.longitude;
-          locationStatus = result.message ??
-              'Location updated (${lat!.toStringAsFixed(4)}, ${lng!.toStringAsFixed(4)})';
-        } else {
-          locationStatus = result.message ?? 'Could not detect location.';
-        }
-      });
-    }
-  }
-
-  Future<void> pickImages() async {
-    final picker = ImagePicker();
-    final images =
-        await picker.pickMultiImage(imageQuality: 82, maxWidth: 1200);
-    if (images.isNotEmpty) {
-      setState(() {
-        selectedImages = images.take(2).toList();
-      });
-    }
-  }
-
-  Future<void> pickDriverPhoto() async {
-    final image = await ImagePicker().pickImage(
-      source: ImageSource.gallery,
-      imageQuality: 88,
-      maxWidth: 900,
-    );
-    if (image != null && mounted) setState(() => driverPhoto = image);
-  }
-
-  bool get hasDriver => type != 'vehicle_without_driver';
-  bool get hasVehicle => type != 'driver_only';
-
-  String titleCase(String value) => value.trim().replaceAllMapped(
-        RegExp(r"(^|[\s\-/])([a-zA-Z])"),
-        (match) => '${match.group(1)}${match.group(2)!.toUpperCase()}',
-      );
-
-  String messageFor(Object exception) {
+  String _messageFor(Object exception) {
     if (exception is DioException) {
       final data = exception.response?.data;
-      if (data is Map) {
-        final errors = data['errors'];
-        if (errors is List && errors.isNotEmpty) {
-          return errors
-              .whereType<Map>()
-              .map((item) => item['message'])
-              .whereType<String>()
-              .join('\n');
-        }
-        if (data['message'] is String) return data['message'] as String;
-      }
-      if (exception.type == DioExceptionType.connectionError ||
-          exception.type == DioExceptionType.connectionTimeout) {
-        return 'Could not reach the NearRide server.';
+      if (data is Map && data['message'] is String) {
+        return data['message'] as String;
       }
     }
-    return 'Could not submit your listing. Complete your provider profile first.';
+    return 'Could not load your provider dashboard.';
   }
 
-  Future<void> submit() async {
-    if (title.text.trim().isEmpty) {
-      setState(() => error = 'Please enter a title for your listing.');
-      return;
-    }
-    if (!profileContactsValid) {
-      setState(
-        () => error =
-            'Update your mobile and WhatsApp numbers in your profile first.',
-      );
-      return;
-    }
-    if (!providerProfileComplete) {
-      setState(
-        () => error = 'Complete the provider section in your profile first.',
-      );
-      return;
-    }
-    if (lat == null || lng == null) {
-      setState(
-        () => error = 'Detect your GPS location before creating the listing.',
-      );
-      return;
-    }
-    if (hasVehicle && vehicleNumber.text.trim().isEmpty) {
-      setState(() => error = 'Please enter the vehicle number.');
-      return;
-    }
-    if (hasVehicle && selectedImages.length != 2) {
-      setState(() => error = 'Please select exactly two vehicle photos.');
-      return;
-    }
-    if (hasDriver && driverLicenseNumber.text.trim().isEmpty) {
-      setState(() => error = 'Please enter the driver licence number.');
-      return;
-    }
-    if (hasDriver && driverPhoto == null) {
-      setState(() => error = 'Please select a clear driver photo.');
-      return;
-    }
-
+  Future<void> load() async {
     setState(() {
       loading = true;
       error = null;
     });
-
     try {
       final dio = ref.read(apiProvider).dio;
+      final profileRes = await dio.get('/provider/profile');
+      final profileData = profileRes.data['data'];
+      final complete = profileData is Map &&
+          (profileData['completedProfile'] == true ||
+              profileData['completedProfile'] == 1);
+      final available = profileData is Map &&
+          (profileData['isAvailable'] == true ||
+              profileData['isAvailable'] == 1);
 
-      if (driverPhoto != null) {
-        final avatar = await MultipartFile.fromFile(
-          driverPhoto!.path,
-          filename: driverPhoto!.name,
-        );
-        await dio.post(
-          '/auth/me/avatar',
-          data: FormData.fromMap({'avatar': avatar}),
-        );
-      }
-
-      final response = await dio.post(
-        '/provider/listings',
-        data: {
-          'listingType': type,
-          'categoryId': categoryId,
-          'title': titleCase(title.text),
-          'description': description.text.trim().isEmpty
-              ? null
-              : titleCase(description.text),
-          'manufacturer': manufacturer.text.trim().isEmpty
-              ? null
-              : titleCase(manufacturer.text),
-          'model': model.text.trim().isEmpty ? null : titleCase(model.text),
-          'registrationNumber':
-              hasVehicle ? vehicleNumber.text.trim().toUpperCase() : null,
-          'driverLicenseNumber':
-              hasDriver ? driverLicenseNumber.text.trim().toUpperCase() : null,
-          'manufacturedYear': int.tryParse(year.text.trim()),
-          'passengerCapacity': int.tryParse(passengerCapacity.text.trim()),
-          'loadCapacityKg': double.tryParse(loadCapacity.text.trim()),
-          'startingPrice': double.tryParse(startingPrice.text.trim()),
-          'priceUnit': priceUnit,
-          'hasAirConditioning': hasAirConditioning,
-          'longDistanceAvailable': longDistanceAvailable,
-          'latitude': lat!,
-          'longitude': lng!,
-          'publicAreaName':
-              area.text.trim().isEmpty ? null : titleCase(area.text),
-        },
-      );
-
-      final publicId = response.data['data']['publicId'] as String?;
-      final createdStatus = response.data['data']['status'] as String?;
-
-      if (publicId != null && selectedImages.isNotEmpty) {
-        final formFiles = <MultipartFile>[];
-        for (final img in selectedImages) {
-          formFiles
-              .add(await MultipartFile.fromFile(img.path, filename: img.name));
-        }
-        await dio.post(
-          '/provider/listings/$publicId/images',
-          data: FormData.fromMap({'images': formFiles}),
-        );
-      }
+      final listingsRes = await dio.get('/provider/listings');
+      final statsRes = await dio.get('/provider/statistics');
 
       if (mounted) {
-        await showDialog<void>(
-          context: context,
-          builder: (_) => AlertDialog(
-            title: Text(
-              createdStatus == 'active'
-                  ? 'Listing Published'
-                  : 'Listing Pending Review',
-            ),
-            content: Text(
-              createdStatus == 'active'
-                  ? 'Your listing is active and can now appear in nearby feeds.'
-                  : 'Your listing was saved successfully but will not appear in public feeds until it is approved.',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () {
-                  Navigator.of(context).pop();
-                  context.pop();
-                },
-                child: const Text('OK'),
-              ),
-            ],
-          ),
-        );
+        setState(() {
+          profileComplete = complete;
+          isAvailable = available;
+          listings = (listingsRes.data['data'] as List? ?? const [])
+              .whereType<Map>()
+              .map(Map<String, dynamic>.from)
+              .toList(growable: false);
+          stats = statsRes.data['data'] is Map
+              ? Map<String, dynamic>.from(statsRes.data['data'] as Map)
+              : const {};
+        });
       }
-    } catch (exception) {
-      if (exception is DioException && exception.response?.statusCode == 401) {
+    } on DioException catch (exception) {
+      if (exception.response?.statusCode == 401) {
         if (mounted) context.go('/login?redirect=%2Fprovider');
         return;
       }
-      if (mounted) setState(() => error = messageFor(exception));
+      if (mounted) setState(() => error = _messageFor(exception));
     } finally {
       if (mounted) setState(() => loading = false);
     }
   }
 
-  void nextStep() {
-    if (step == 1 && title.text.trim().isEmpty) {
-      setState(() => error = 'Please enter a title for your listing.');
-      return;
-    }
-    if (step == 4 && !profileContactsValid) {
-      setState(
-        () => error =
-            'Update your mobile and WhatsApp numbers in your profile first.',
+  Future<void> toggleAvailability(bool value) async {
+    setState(() => updatingAvailability = true);
+    try {
+      final response = await ref.read(apiProvider).dio.patch(
+        '/provider/availability',
+        data: {'isAvailable': value},
       );
-      return;
-    }
-    if (step == 4 && !providerProfileComplete) {
-      setState(
-        () => error = 'Complete the provider section in your profile first.',
-      );
-      return;
-    }
-    if (step == 3 && (lat == null || lng == null)) {
-      setState(
-        () => error = 'Detect your GPS location before continuing.',
-      );
-      return;
-    }
-    if (step == 1 && hasVehicle && vehicleNumber.text.trim().isEmpty) {
-      setState(() => error = 'Please enter the vehicle number.');
-      return;
-    }
-    if (step == 1 && hasDriver && driverLicenseNumber.text.trim().isEmpty) {
-      setState(() => error = 'Please enter the driver licence number.');
-      return;
-    }
-    if (step == 4 && hasVehicle && selectedImages.length != 2) {
-      setState(() => error = 'Please select exactly two vehicle photos.');
-      return;
-    }
-    if (step == 4 && hasDriver && driverPhoto == null) {
-      setState(() => error = 'Please select a clear driver photo.');
-      return;
-    }
-    setState(() {
-      error = null;
-      if (step < 4) {
-        step++;
-      } else {
-        submit();
+      if (mounted) {
+        setState(() => isAvailable = value);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(response.data['message'] as String)),
+        );
+        await load();
       }
-    });
+    } catch (exception) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(_messageFor(exception))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => updatingAvailability = false);
+    }
   }
 
-  Future<void> cancelCreation() async {
-    final discard = await showDialog<bool>(
+  Future<void> toggleListingStatus(Map<String, dynamic> listing) async {
+    final publicId = listing['publicId'] as String;
+    final current = listing['status'] as String? ?? 'active';
+    final next = current == 'active' ? 'paused' : 'active';
+    setState(() => busyId = publicId);
+    try {
+      final response = await ref.read(apiProvider).dio.patch(
+        '/provider/listings/$publicId/status',
+        data: {'status': next},
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(response.data['message'] as String)),
+        );
+        await load();
+      }
+    } catch (exception) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(_messageFor(exception))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busyId = null);
+    }
+  }
+
+  Future<void> deleteListing(Map<String, dynamic> listing) async {
+    final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        icon: const Icon(Icons.exit_to_app_outlined),
-        title: const Text('Exit listing creation?'),
-        content: const Text(
-          'Your listing has not been submitted. Any information entered on this screen will be discarded.',
+        icon: const Icon(Icons.delete_outline),
+        title: const Text('Delete listing?'),
+        content: Text(
+          '“${listing['title']}” will be permanently removed from NearRide.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Keep editing'),
+            child: const Text('Cancel'),
           ),
           FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Exit to Home'),
+            child: const Text('Delete'),
           ),
         ],
       ),
     );
-    if (discard == true && mounted) context.go('/');
+    if (confirmed != true || !mounted) return;
+
+    final publicId = listing['publicId'] as String;
+    setState(() => busyId = publicId);
+    try {
+      final response =
+          await ref.read(apiProvider).dio.delete('/provider/listings/$publicId');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(response.data['message'] as String)),
+        );
+        await load();
+      }
+    } catch (exception) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(_messageFor(exception))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busyId = null);
+    }
+  }
+
+  Future<void> openCreateListing() async {
+    final created = await context.push<bool>('/provider/new');
+    if (created == true && mounted) await load();
+  }
+
+  int _intStat(String key) {
+    final value = stats[key];
+    if (value is num) return value.toInt();
+    return int.tryParse('$value') ?? 0;
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(
-          title: const Text('Create Listing'),
-          actions: [
-            TextButton.icon(
-              onPressed: loading ? null : cancelCreation,
-              icon: const Icon(Icons.close),
-              label: const Text('Cancel'),
-            ),
-            const SizedBox(width: 8),
-          ],
-        ),
-        body: loading
-            ? const Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    CircularProgressIndicator(),
-                    SizedBox(height: 16),
-                    Text('Submitting your listing…'),
-                  ],
-                ),
-              )
-            : Stepper(
-                currentStep: step,
-                onStepContinue: nextStep,
-                onStepCancel: step == 0 ? null : () => setState(() => step--),
-                controlsBuilder: (context, details) => Padding(
-                  padding: const EdgeInsets.only(top: 18),
-                  child: Row(
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Provider Hub'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            onPressed: loading ? null : load,
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: AppTheme.primary,
+        foregroundColor: Colors.white,
+        onPressed: openCreateListing,
+        icon: const Icon(Icons.add),
+        label: const Text('New listing'),
+      ),
+      body: RefreshIndicator(
+        onRefresh: load,
+        child: loading
+            ? const Center(child: CircularProgressIndicator())
+            : error != null
+                ? ErrorStateView(message: error!, onRetry: load)
+                : ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 96),
                     children: [
-                      FilledButton(
-                        onPressed: details.onStepContinue,
-                        child: Text(step == 4 ? 'Submit Listing' : 'Continue'),
+                      if (!profileComplete)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 14),
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: AppTheme.warningBg,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: AppTheme.warningText.withValues(alpha: 0.25),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.info_outline,
+                                color: AppTheme.warningText,
+                              ),
+                              const SizedBox(width: 10),
+                              const Expanded(
+                                child: Text(
+                                  'Complete your provider profile & contacts before publishing a listing.',
+                                  style: TextStyle(
+                                    color: AppTheme.warningText,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () => context.push('/profile'),
+                                child: const Text('Profile'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (profileComplete)
+                        Card(
+                          margin: const EdgeInsets.only(bottom: 14),
+                          child: SwitchListTile(
+                            value: isAvailable,
+                            onChanged: updatingAvailability
+                                ? null
+                                : toggleAvailability,
+                            secondary: CircleAvatar(
+                              backgroundColor: isAvailable
+                                  ? AppTheme.successSoft
+                                  : AppTheme.warningBg,
+                              child: Icon(
+                                isAvailable
+                                    ? Icons.check_circle_outline
+                                    : Icons.pause_circle_outline,
+                                color: isAvailable
+                                    ? AppTheme.success
+                                    : AppTheme.warningText,
+                              ),
+                            ),
+                            title: Text(
+                              isAvailable
+                                  ? 'Available for hires'
+                                  : 'Currently marked busy',
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            subtitle: Text(
+                              isAvailable
+                                  ? 'Your active listings are visible in nearby searches.'
+                                  : 'Your listings are temporarily hidden from searches.',
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
+                          ),
+                        ),
+                      // Metrics row
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _StatCard(
+                              label: 'Active',
+                              value: '${_intStat('activeListings')}',
+                              icon: Icons.directions_car_outlined,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _StatCard(
+                              label: 'Pending',
+                              value: '${_intStat('pendingListings')}',
+                              icon: Icons.hourglass_bottom_rounded,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _StatCard(
+                              label: 'Views',
+                              value: '${_intStat('totalViews')}',
+                              icon: Icons.visibility_outlined,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _StatCard(
+                              label: 'Contacts',
+                              value: '${_intStat('totalContactClicks')}',
+                              icon: Icons.call_outlined,
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 8),
-                      if (step > 0)
-                        TextButton(
-                          onPressed: details.onStepCancel,
-                          child: const Text('Back'),
+                      const SizedBox(height: 18),
+                      Row(
+                        children: [
+                          Text(
+                            'Your listings',
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w800),
+                          ),
+                          const Spacer(),
+                          Text(
+                            '${listings.length} total',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              color: AppTheme.mutedInk,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      if (listings.isEmpty)
+                        EmptyStateView(
+                          icon: Icons.add_road_outlined,
+                          title: 'No listings published yet',
+                          subtitle:
+                              'List your car, van, bike, lorry, or driving service so nearby riders can contact you directly.',
+                          actionLabel: 'Create first listing',
+                          onAction: openCreateListing,
+                        )
+                      else
+                        ...listings.map(
+                          (listing) => Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: _ProviderListingCard(
+                              listing: listing,
+                              busy: busyId == listing['publicId'],
+                              onTap: listing['status'] == 'active'
+                                  ? () => context
+                                      .push('/listing/${listing['publicId']}')
+                                  : null,
+                              onToggleStatus: (listing['status'] == 'active' ||
+                                      listing['status'] == 'paused')
+                                  ? () => toggleListingStatus(listing)
+                                  : null,
+                              onDelete: () => deleteListing(listing),
+                            ),
+                          ),
                         ),
                     ],
                   ),
-                ),
-                steps: [
-                  Step(
-                    title: const Text('Category & Type'),
-                    content: Column(
+      ),
+    );
+  }
+}
+
+class _StatCard extends StatelessWidget {
+  const _StatCard({
+    required this.label,
+    required this.value,
+    required this.icon,
+  });
+
+  final String label;
+  final String value;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+        child: Column(
+          children: [
+            Icon(icon, size: 18, color: AppTheme.primary),
+            const SizedBox(height: 6),
+            Text(
+              value,
+              style: const TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: AppTheme.ink,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 11,
+                color: AppTheme.mutedInk,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ProviderListingCard extends StatelessWidget {
+  const _ProviderListingCard({
+    required this.listing,
+    required this.busy,
+    required this.onDelete,
+    this.onTap,
+    this.onToggleStatus,
+  });
+
+  final Map<String, dynamic> listing;
+  final bool busy;
+  final VoidCallback? onTap;
+  final VoidCallback? onToggleStatus;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = listing['status'] as String? ?? 'pending';
+    final thumbnail = listing['thumbnailUrl'] as String?;
+    final views = listing['viewCount'] ?? 0;
+    final clicks = listing['contactClickCount'] ?? 0;
+    final type = listing['listingType'] as String? ?? '';
+    final typeLabel = VehicleCategoryMeta.listingTypeShort[type] ?? type;
+
+    final (bgColor, fgColor, statusText) = switch (status) {
+      'active' => (AppTheme.successSoft, AppTheme.success, 'Active'),
+      'paused' => (AppTheme.warningBg, AppTheme.warningText, 'Paused'),
+      'rejected' => (
+          Theme.of(context).colorScheme.errorContainer,
+          Theme.of(context).colorScheme.onErrorContainer,
+          'Rejected',
+        ),
+      _ => (AppTheme.primarySoft, AppTheme.primary, 'Pending review'),
+    };
+
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: SizedBox(
+                      width: 78,
+                      height: 78,
+                      child: thumbnail == null
+                          ? Container(
+                              color: AppTheme.primarySoft,
+                              child: const Icon(
+                                Icons.directions_car_outlined,
+                                color: AppTheme.primary,
+                              ),
+                            )
+                          : CachedNetworkImage(
+                              imageUrl: thumbnail,
+                              fit: BoxFit.cover,
+                              errorWidget: (_, __, ___) => Container(
+                                color: AppTheme.primarySoft,
+                                child: const Icon(Icons.broken_image_outlined),
+                              ),
+                            ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        DropdownButtonFormField<int>(
-                          initialValue: categoryId,
-                          decoration: const InputDecoration(
-                              labelText: 'Vehicle Category'),
-                          items: const [
-                            DropdownMenuItem(
-                                value: 1, child: Text('Motorbike')),
-                            DropdownMenuItem(
-                                value: 2, child: Text('Three Wheeler')),
-                            DropdownMenuItem(value: 3, child: Text('Car')),
-                            DropdownMenuItem(value: 4, child: Text('SUV')),
-                            DropdownMenuItem(value: 5, child: Text('Van')),
-                            DropdownMenuItem(value: 6, child: Text('Bus')),
-                            DropdownMenuItem(value: 7, child: Text('Pickup')),
-                            DropdownMenuItem(value: 8, child: Text('Lorry')),
-                            DropdownMenuItem(
-                                value: 9, child: Text('Tow Vehicle')),
-                            DropdownMenuItem(value: 10, child: Text('Tractor')),
-                            DropdownMenuItem(value: 11, child: Text('Other')),
-                          ],
-                          onChanged: (val) => setState(() => categoryId = val),
-                        ),
-                        const SizedBox(height: 12),
-                        DropdownButtonFormField<String>(
-                          initialValue: type,
-                          decoration: const InputDecoration(
-                              labelText: 'Listing Service Type'),
-                          items: const [
-                            DropdownMenuItem(
-                                value: 'vehicle_with_driver',
-                                child: Text('Vehicle with driver')),
-                            DropdownMenuItem(
-                                value: 'vehicle_without_driver',
-                                child: Text('Vehicle without driver')),
-                            DropdownMenuItem(
-                                value: 'driver_only',
-                                child: Text('Driver only')),
-                          ],
-                          onChanged: (val) => setState(() => type = val!),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Step(
-                    title: const Text('Vehicle & Service Details'),
-                    content: Column(
-                      children: [
-                        TextField(
-                          controller: title,
-                          decoration: const InputDecoration(
-                            labelText: 'Listing Title *',
-                            hintText: 'e.g. Toyota KDH Super GL Van for Rent',
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: description,
-                          maxLines: 3,
-                          decoration: const InputDecoration(
-                            labelText: 'Description',
-                            hintText:
-                                'Describe vehicle features, terms, or services offered...',
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TextField(
-                                controller: manufacturer,
-                                decoration: const InputDecoration(
-                                    labelText: 'Make (e.g. Toyota)'),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: TextField(
-                                controller: model,
-                                decoration: const InputDecoration(
-                                    labelText: 'Model (e.g. HiAce)'),
-                              ),
-                            ),
-                          ],
-                        ),
-                        if (hasVehicle) ...[
-                          const SizedBox(height: 12),
-                          TextField(
-                            controller: vehicleNumber,
-                            textCapitalization: TextCapitalization.characters,
-                            decoration: const InputDecoration(
-                              labelText: 'Vehicle Number *',
-                              hintText: 'e.g. WP CAB-1234',
-                            ),
-                          ),
-                        ],
-                        if (hasDriver) ...[
-                          const SizedBox(height: 12),
-                          TextField(
-                            controller: driverLicenseNumber,
-                            textCapitalization: TextCapitalization.characters,
-                            decoration: const InputDecoration(
-                              labelText: 'Driver Licence Number *',
-                              helperText:
-                                  'Stored securely and used for provider verification.',
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TextField(
-                                controller: year,
-                                keyboardType: TextInputType.number,
-                                decoration:
-                                    const InputDecoration(labelText: 'Year'),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: TextField(
-                                controller: passengerCapacity,
-                                keyboardType: TextInputType.number,
-                                decoration: const InputDecoration(
-                                    labelText: 'Passengers'),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  Step(
-                    title: const Text('Pricing & Availability'),
-                    content: Column(
                       children: [
                         Row(
                           children: [
                             Expanded(
-                              child: TextField(
-                                controller: startingPrice,
-                                keyboardType: TextInputType.number,
-                                decoration: const InputDecoration(
-                                    labelText: 'Starting Price (LKR)'),
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: DropdownButtonFormField<String>(
-                                initialValue: priceUnit,
-                                decoration:
-                                    const InputDecoration(labelText: 'Unit'),
-                                items: const [
-                                  DropdownMenuItem(
-                                      value: 'per_km', child: Text('Per KM')),
-                                  DropdownMenuItem(
-                                      value: 'per_hour',
-                                      child: Text('Per Hour')),
-                                  DropdownMenuItem(
-                                      value: 'per_day', child: Text('Per Day')),
-                                  DropdownMenuItem(
-                                      value: 'fixed',
-                                      child: Text('Fixed Rate')),
-                                  DropdownMenuItem(
-                                      value: 'negotiable',
-                                      child: Text('Negotiable')),
-                                ],
-                                onChanged: (val) =>
-                                    setState(() => priceUnit = val!),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        SwitchListTile(
-                          value: hasAirConditioning,
-                          onChanged: (val) =>
-                              setState(() => hasAirConditioning = val),
-                          title: const Text('Air Conditioned'),
-                        ),
-                        SwitchListTile(
-                          value: longDistanceAvailable,
-                          onChanged: (val) =>
-                              setState(() => longDistanceAvailable = val),
-                          title: const Text('Long Distance Trips'),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Step(
-                    title: const Text('Location'),
-                    content: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        TextField(
-                          controller: area,
-                          decoration: const InputDecoration(
-                            labelText: 'Approximate Service Area / City',
-                            hintText: 'e.g. Colombo 03 / Dehiwala',
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        OutlinedButton.icon(
-                          onPressed: fetchingLocation ? null : detectLocation,
-                          icon: fetchingLocation
-                              ? const SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child:
-                                      CircularProgressIndicator(strokeWidth: 2),
-                                )
-                              : const Icon(Icons.my_location),
-                          label: Text(fetchingLocation
-                              ? 'Detecting...'
-                              : 'Detect Current GPS Coordinates'),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          lat == null || lng == null
-                              ? 'GPS location is required. Exact coordinates remain private.'
-                              : 'GPS Coordinates: ${lat!.toStringAsFixed(4)}, ${lng!.toStringAsFixed(4)} (Exact location is kept private)',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                        if (locationStatus != null)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: Text(
-                              locationStatus!,
-                              style: TextStyle(
-                                color: lat != null && lng != null
-                                    ? Colors.green
-                                    : Theme.of(context).colorScheme.error,
-                              ),
-                            ),
-                          ),
-                        if (locationStatus?.contains('turned off') == true)
-                          TextButton.icon(
-                            onPressed: () async {
-                              await LocationService().openLocationSettings();
-                            },
-                            icon: const Icon(Icons.settings_outlined),
-                            label: const Text('Open Location Settings'),
-                          ),
-                        if (locationStatus?.contains('permanently denied') ==
-                            true)
-                          TextButton.icon(
-                            onPressed: () async {
-                              await LocationService().openAppSettings();
-                            },
-                            icon: const Icon(Icons.settings_outlined),
-                            label: const Text('Open App Settings'),
-                          ),
-                      ],
-                    ),
-                  ),
-                  Step(
-                    title: const Text('Contact & Photos'),
-                    content: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Contact Details',
-                          style: Theme.of(context).textTheme.titleSmall,
-                        ),
-                        const SizedBox(height: 8),
-                        Card(
-                          margin: EdgeInsets.zero,
-                          child: loadingProfileContacts
-                              ? const Padding(
-                                  padding: EdgeInsets.all(20),
-                                  child: Center(
-                                    child: CircularProgressIndicator(),
-                                  ),
-                                )
-                              : Column(
-                                  children: [
-                                    ListTile(
-                                      leading: const Icon(Icons.phone_outlined),
-                                      title: const Text('Mobile'),
-                                      subtitle: Text(
-                                        profilePhone ?? 'Not configured',
-                                      ),
-                                    ),
-                                    ListTile(
-                                      leading: const Icon(Icons.chat_outlined),
-                                      title: const Text('WhatsApp'),
-                                      subtitle: Text(
-                                        profileWhatsapp ?? 'Not configured',
-                                      ),
-                                    ),
-                                  ],
+                              child: Text(
+                                listing['title'] as String? ?? 'Listing',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 15,
                                 ),
+                              ),
+                            ),
+                            StatusPill(
+                              label: statusText,
+                              backgroundColor: bgColor,
+                              foregroundColor: fgColor,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          typeLabel,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: AppTheme.mutedInk,
+                          ),
                         ),
                         const SizedBox(height: 8),
-                        OutlinedButton.icon(
-                          onPressed: loadingProfileContacts
-                              ? null
-                              : editProfileContacts,
-                          icon: const Icon(Icons.manage_accounts_outlined),
-                          label: Text(
-                            profileContactsValid && providerProfileComplete
-                                ? 'Update Provider Profile'
-                                : 'Complete Provider Profile',
-                          ),
+                        Row(
+                          children: [
+                            const Icon(Icons.visibility_outlined,
+                                size: 14, color: AppTheme.mutedInk),
+                            const SizedBox(width: 4),
+                            Text(
+                              '$views views',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppTheme.mutedInk,
+                              ),
+                            ),
+                            const SizedBox(width: 14),
+                            const Icon(Icons.call_outlined,
+                                size: 14, color: AppTheme.mutedInk),
+                            const SizedBox(width: 4),
+                            Text(
+                              '$clicks contacts',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppTheme.mutedInk,
+                              ),
+                            ),
+                          ],
                         ),
-                        if (!loadingProfileContacts &&
-                            (!profileContactsValid || !providerProfileComplete))
-                          Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: Text(
-                              !profileContactsValid
-                                  ? 'A valid mobile and WhatsApp number are required before creating a listing.'
-                                  : 'Complete the provider section in your profile before creating a listing.',
-                              style: TextStyle(
-                                color: Theme.of(context).colorScheme.error,
-                              ),
-                            ),
-                          ),
-                        const SizedBox(height: 16),
-                        if (hasVehicle) ...[
-                          Text(
-                            'Vehicle Photos *',
-                            style: Theme.of(context).textTheme.titleSmall,
-                          ),
-                          const SizedBox(height: 8),
-                          OutlinedButton.icon(
-                            onPressed: pickImages,
-                            icon: const Icon(Icons.add_a_photo_outlined),
-                            label: Text(
-                              selectedImages.length == 2
-                                  ? 'Change Vehicle Photos (2 selected)'
-                                  : 'Select Exactly 2 Vehicle Photos',
-                            ),
-                          ),
-                          if (selectedImages.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              child: Row(
-                                children: selectedImages
-                                    .map(
-                                      (img) => Padding(
-                                        padding:
-                                            const EdgeInsets.only(right: 8),
-                                        child: ClipRRect(
-                                          borderRadius:
-                                              BorderRadius.circular(8),
-                                          child: Image.file(
-                                            File(img.path),
-                                            width: 88,
-                                            height: 72,
-                                            fit: BoxFit.cover,
-                                          ),
-                                        ),
-                                      ),
-                                    )
-                                    .toList(),
-                              ),
-                            ),
-                        ],
-                        if (hasDriver) ...[
-                          const SizedBox(height: 12),
-                          Text(
-                            'Driver Photo *',
-                            style: Theme.of(context).textTheme.titleSmall,
-                          ),
-                          const SizedBox(height: 8),
-                          OutlinedButton.icon(
-                            onPressed: pickDriverPhoto,
-                            icon: const Icon(Icons.person_add_alt_1_outlined),
-                            label: Text(
-                              driverPhoto == null
-                                  ? 'Select Driver Photo'
-                                  : 'Change Driver Photo',
-                            ),
-                          ),
-                          if (driverPhoto != null)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 8),
-                              child: CircleAvatar(
-                                radius: 44,
-                                backgroundImage:
-                                    FileImage(File(driverPhoto!.path)),
-                              ),
-                            ),
-                        ],
-                        if (error != null)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 12),
-                            child: Text(
-                              error!,
-                              style: TextStyle(
-                                  color: Theme.of(context).colorScheme.error),
-                            ),
-                          ),
                       ],
                     ),
                   ),
                 ],
               ),
-      );
+              const Divider(height: 20),
+              if (busy)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 6),
+                  child: LinearProgressIndicator(),
+                )
+              else
+                Row(
+                  children: [
+                    if (onToggleStatus != null)
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: onToggleStatus,
+                          icon: Icon(
+                            status == 'active'
+                                ? Icons.pause_outlined
+                                : Icons.play_arrow_outlined,
+                            size: 18,
+                          ),
+                          label: Text(status == 'active' ? 'Pause' : 'Resume'),
+                        ),
+                      ),
+                    if (onToggleStatus != null) const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Theme.of(context).colorScheme.error,
+                        ),
+                        onPressed: onDelete,
+                        icon: const Icon(Icons.delete_outline, size: 18),
+                        label: const Text('Delete'),
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

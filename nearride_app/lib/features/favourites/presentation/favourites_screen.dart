@@ -3,8 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/theme/app_theme.dart';
 import '../../../shared/models/vehicle_listing.dart';
 import '../../../shared/providers/providers.dart';
+import '../../../shared/widgets/app_bottom_nav.dart';
+import '../../../shared/widgets/state_views.dart';
 import '../../listings/presentation/listing_card.dart';
 
 class FavouritesScreen extends ConsumerStatefulWidget {
@@ -40,7 +43,9 @@ class _FavouritesScreenState extends ConsumerState<FavouritesScreen> {
         if (mounted) context.go('/login?redirect=%2Ffavourites');
         return;
       }
-      if (mounted) setState(() => error = 'Could not load your favourites.');
+      if (mounted) {
+        setState(() => error = 'Could not load your saved listings.');
+      }
     } finally {
       if (mounted) setState(() => loading = false);
     }
@@ -55,56 +60,38 @@ class _FavouritesScreenState extends ConsumerState<FavouritesScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Saved listings')),
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: 2,
-          onDestinationSelected: (index) {
-            if (index == 0) context.go('/');
-            if (index == 1) context.go('/search');
-            if (index == 3) context.push('/profile');
-          },
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.home_outlined),
-              label: 'Home',
-            ),
-            NavigationDestination(icon: Icon(Icons.search), label: 'Search'),
-            NavigationDestination(
-              icon: Icon(Icons.favorite),
-              label: 'Saved',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.person_outline),
-              label: 'Account',
-            ),
-          ],
-        ),
+        bottomNavigationBar: const AppBottomNav(currentIndex: 2),
         body: RefreshIndicator(
           onRefresh: load,
           child: ListView(
-            padding: const EdgeInsets.all(16),
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
             children: [
               if (loading)
-                const Padding(
-                  padding: EdgeInsets.all(48),
-                  child: Center(child: CircularProgressIndicator()),
-                )
+                const ListingSkeletonList(count: 3)
               else if (error != null)
-                Padding(
-                  padding: const EdgeInsets.all(32),
-                  child: Center(child: Text(error!)),
-                )
+                ErrorStateView(message: error!, onRetry: load)
               else if (items.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.all(48),
-                  child: Column(
-                    children: [
-                      Icon(Icons.favorite_border, size: 56),
-                      SizedBox(height: 12),
-                      Text('You have no saved listings yet.'),
-                    ],
-                  ),
+                EmptyStateView(
+                  icon: Icons.favorite_border_rounded,
+                  title: 'No saved vehicles yet',
+                  subtitle:
+                      'Tap the heart icon on any listing to save it here for quick access later.',
+                  actionLabel: 'Explore nearby rides',
+                  onAction: () => context.go('/'),
                 )
-              else
+              else ...[
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(
+                    '${items.length} saved ${items.length == 1 ? 'listing' : 'listings'}',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.mutedInk,
+                    ),
+                  ),
+                ),
                 ...items.map(
                   (listing) => Padding(
                     padding: const EdgeInsets.only(bottom: 12),
@@ -115,6 +102,7 @@ class _FavouritesScreenState extends ConsumerState<FavouritesScreen> {
                     ),
                   ),
                 ),
+              ],
             ],
           ),
         ),

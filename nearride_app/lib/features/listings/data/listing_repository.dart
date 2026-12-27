@@ -40,6 +40,8 @@ class ListingRepository {
     String? category,
     String? listingType,
     bool availableNow = false,
+    bool? hasAirConditioning,
+    String? sort,
   }) async {
     final response = await api.dio.get(
       '/listings/search',
@@ -48,6 +50,8 @@ class ListingRepository {
         if (category != null) 'category': category,
         if (listingType != null) 'listingType': listingType,
         if (availableNow) 'availableNow': 'true',
+        if (hasAirConditioning == true) 'hasAirConditioning': 'true',
+        if (sort != null) 'sort': sort,
       },
     );
     return _list(response);
@@ -66,6 +70,21 @@ class ListingRepository {
 
   Future<void> removeFavourite(String id) async {
     await api.dio.delete('/favourites/$id');
+  }
+
+  Future<void> report(
+    String id, {
+    required String reason,
+    String? description,
+  }) async {
+    await api.dio.post(
+      '/listings/$id/reports',
+      data: {
+        'reason': reason,
+        if (description != null && description.trim().isNotEmpty)
+          'description': description.trim(),
+      },
+    );
   }
 
   Future<void> event(String id, String type) async {

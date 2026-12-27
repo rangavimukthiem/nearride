@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/theme/app_theme.dart';
+
 class OnboardingScreen extends StatefulWidget {
   const OnboardingScreen({super.key});
 
@@ -17,25 +19,28 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   static const pages = <_OnboardingPage>[
     _OnboardingPage(
+      tag: 'Discover Nearby',
       icon: Icons.near_me_outlined,
       title: 'Find a ride nearby',
       description:
-          'Discover cars, vans, bikes and more around you. Filter by vehicle type and search within the distance that works for you.',
-      accent: Color(0xffd7f2e9),
+          'Discover cars, vans, three-wheelers, bikes and more around you. Filter by vehicle type and adjust your search radius.',
+      accent: Color(0xFFD7F2E9),
     ),
     _OnboardingPage(
+      tag: 'Direct Contact',
       icon: Icons.verified_user_outlined,
       title: 'Connect with confidence',
       description:
-          'Explore clear listing details, save useful options and contact independent providers directly to confirm your trip.',
-      accent: Color(0xffffe9c7),
+          'Explore clear specs, save favourite options and call or WhatsApp independent providers directly to confirm your trip.',
+      accent: Color(0xFFFFE9C7),
     ),
     _OnboardingPage(
+      tag: 'For Providers',
       icon: Icons.add_road_outlined,
       title: 'List your vehicle',
       description:
-          'Have a vehicle or driving service? Create a provider profile, publish your listing and manage your availability in one place.',
-      accent: Color(0xffdfe8ff),
+          'Have a vehicle or driving service? Publish your listing in minutes and switch between Online and Busy anytime.',
+      accent: Color(0xFFDFE8FF),
     ),
   ];
 
@@ -66,6 +71,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Scaffold(
+      backgroundColor: Colors.white,
       body: SafeArea(
         child: Column(
           children: [
@@ -73,13 +79,25 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               padding: const EdgeInsets.fromLTRB(20, 12, 12, 0),
               child: Row(
                 children: [
-                  Icon(Icons.route, color: colors.primary),
-                  const SizedBox(width: 8),
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: AppTheme.primarySoft,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(
+                      Icons.route,
+                      color: AppTheme.primary,
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
                   Text(
                     'NearRide',
                     style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                          fontWeight: FontWeight.bold,
-                          color: colors.primary,
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.ink,
                         ),
                   ),
                   const Spacer(),
@@ -113,7 +131,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(24, 28, 24, 12),
+              padding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
               child: SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
@@ -121,12 +139,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   icon: Icon(page == pages.length - 1
                       ? Icons.check
                       : Icons.arrow_forward),
-                  label: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    child: Text(page == pages.length - 1
-                        ? 'Start exploring'
-                        : 'Continue'),
-                  ),
+                  label: Text(page == pages.length - 1
+                      ? 'Start exploring'
+                      : 'Continue'),
                 ),
               ),
             ),
@@ -134,12 +149,18 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               alignment: WrapAlignment.center,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                const Text('By continuing, you agree to our '),
+                const Text(
+                  'By continuing, you agree to our ',
+                  style: TextStyle(fontSize: 12.5, color: AppTheme.mutedInk),
+                ),
                 TextButton(
                   onPressed: () => context.push('/terms'),
                   child: const Text('Terms'),
                 ),
-                const Text('and'),
+                const Text(
+                  'and',
+                  style: TextStyle(fontSize: 12.5, color: AppTheme.mutedInk),
+                ),
                 TextButton(
                   onPressed: () => context.push('/privacy'),
                   child: const Text('Privacy Policy'),
@@ -166,29 +187,60 @@ class _PageContent extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Container(
-              width: 210,
-              height: 210,
+              width: 224,
+              height: 224,
               decoration: BoxDecoration(
-                color: page.accent,
+                color: page.accent.withValues(alpha: 0.45),
                 shape: BoxShape.circle,
               ),
-              child: Icon(page.icon, size: 94, color: const Color(0xff174f45)),
+              child: Center(
+                child: Container(
+                  width: 170,
+                  height: 170,
+                  decoration: BoxDecoration(
+                    color: page.accent,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    page.icon,
+                    size: 82,
+                    color: AppTheme.primaryDark,
+                  ),
+                ),
+              ),
             ),
-            const SizedBox(height: 44),
+            const SizedBox(height: 36),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+              decoration: BoxDecoration(
+                color: AppTheme.primarySoft,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                page.tag,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.primary,
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
             Text(
               page.title,
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                    fontWeight: FontWeight.bold,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.ink,
                   ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
             Text(
               page.description,
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodyLarge?.copyWith(
                     height: 1.5,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    color: AppTheme.mutedInk,
                   ),
             ),
           ],
@@ -198,12 +250,14 @@ class _PageContent extends StatelessWidget {
 
 class _OnboardingPage {
   const _OnboardingPage({
+    required this.tag,
     required this.icon,
     required this.title,
     required this.description,
     required this.accent,
   });
 
+  final String tag;
   final IconData icon;
   final String title;
   final String description;

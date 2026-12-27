@@ -4,12 +4,16 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/services/location_service.dart';
 import '../../../core/services/token_store.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../shared/models/vehicle_listing.dart';
 import '../../../shared/providers/providers.dart';
+import '../../../shared/widgets/app_bottom_nav.dart';
+import '../../../shared/widgets/state_views.dart';
 import '../../listings/presentation/listing_card.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
+
   @override
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
@@ -18,32 +22,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   List<VehicleListing> items = const [];
   bool loading = true;
   String? message;
-  double radius = 10;
+  String? errorMessage;
+  double radius = 15;
   String? category;
   String? listingType;
   bool isProvider = false;
   bool providerAvailable = true;
   bool updatingAvailability = false;
-
-  static const categories = <String, String>{
-    'motorbike': 'Motorbike',
-    'three-wheeler': 'Three Wheeler',
-    'car': 'Car',
-    'suv': 'SUV',
-    'van': 'Van',
-    'bus': 'Bus',
-    'pickup': 'Pickup',
-    'lorry': 'Lorry',
-    'tow-vehicle': 'Tow Vehicle',
-    'tractor': 'Tractor',
-    'other': 'Other',
-  };
-
-  static const listingTypes = <String, String>{
-    'vehicle_without_driver': 'Rentals',
-    'driver_only': 'Drivers only',
-    'vehicle_with_driver': 'Hires (driver + vehicle)',
-  };
 
   @override
   void initState() {
@@ -70,7 +55,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         });
       }
     } catch (_) {
-      // The normal feed remains usable if provider status cannot be loaded.
+      // Feed stays usable if provider status cannot be fetched.
     }
   }
 
@@ -106,6 +91,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       setState(() {
         loading = true;
         message = null;
+        errorMessage = null;
       });
     }
     final location = await LocationService().current();
@@ -125,232 +111,450 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (mounted) setState(() => items = result);
     } catch (_) {
       if (mounted) {
-        setState(() =>
-            message = 'Could not reach the NearRide API. Pull down to retry.');
+        setState(() => errorMessage =
+            'Could not reach the NearRide API. Check your connection and try again.');
       }
     } finally {
       if (mounted) setState(() => loading = false);
     }
   }
 
+  bool get hasActiveFilters =>
+      category != null || listingType != null || radius != 15;
+
+  void resetFilters() {
+    setState(() {
+      category = null;
+      listingType = null;
+      radius = 15;
+    });
+    load();
+  }
+
+  Future<void> openRadiusSheet() async {
+    double tempRadius = radius;
+    final selected = await showModalBottomSheet<double>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setModalState) => Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Search radius',
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Show vehicles within ${tempRadius.round()} km of your location',
+                style: const TextStyle(color: AppTheme.mutedInk),
+              ),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [5, 10, 15, 25, 50, 100]
+                    .map(
+                      (preset) => ChoiceChip(
+                        label: Text('$preset km'),
+                        selected: tempRadius.round() == preset,
+                        onSelected: (_) => setModalState(
+                            () => tempRadius = preset.toDouble()),
+                      ),
+                    )
+                    .toList(),
+              ),
+              const SizedBox(height: 12),
+              Slider(
+                value: tempRadius,
+                min: 1,
+                max: 100,
+                divisions: 99,
+                label: '${tempRadius.round()} km',
+                onChanged: (value) => setModalState(() => tempRadius = value),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: () => Navigator.of(sheetContext).pop(tempRadius),
+                  child: Text('Show vehicles within ${tempRadius.round()} km'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (selected != null && selected != radius) {
+      setState(() => radius = selected);
+      load();
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(
-          title: const Column(
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Row(
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: AppTheme.primarySoft,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(
+                Icons.route,
+                color: AppTheme.primary,
+                size: 20,
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('NearRide', style: TextStyle(fontWeight: FontWeight.bold)),
-                Text('Vehicles around you',
-                    style:
-                        TextStyle(fontSize: 12, fontWeight: FontWeight.normal)),
-              ]),
-          actions: [
-            if (isProvider)
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    providerAvailable ? 'Available' : 'Busy',
-                    style: Theme.of(context).textTheme.labelMedium,
+                Text(
+                  'NearRide',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 18,
+                    color: AppTheme.ink,
                   ),
-                  Switch.adaptive(
-                    value: providerAvailable,
-                    onChanged:
-                        updatingAvailability ? null : setProviderAvailability,
+                ),
+                Text(
+                  'Vehicles & drivers nearby',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                    color: AppTheme.mutedInk,
                   ),
-                ],
-              ),
-            IconButton(
-                onPressed: () => context.push('/profile'),
-                icon: const Icon(Icons.person_outline))
+                ),
+              ],
+            ),
           ],
         ),
-        floatingActionButton: FloatingActionButton.extended(
-          onPressed: () => context.push('/provider'),
-          icon: const Icon(Icons.add),
-          label: const Text('List a vehicle'),
-        ),
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: 0,
-          onDestinationSelected: (index) {
-            if (index == 1) context.push('/search');
-            if (index == 2) context.push('/favourites');
-            if (index == 3) context.push('/profile');
-          },
-          destinations: const [
-            NavigationDestination(
-                icon: Icon(Icons.home_outlined),
-                selectedIcon: Icon(Icons.home),
-                label: 'Home'),
-            NavigationDestination(icon: Icon(Icons.search), label: 'Search'),
-            NavigationDestination(
-                icon: Icon(Icons.favorite_outline), label: 'Saved'),
-            NavigationDestination(
-                icon: Icon(Icons.person_outline), label: 'Account'),
-          ],
-        ),
-        body: Column(
-          children: [
+        actions: [
+          if (isProvider)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: Card(
-                margin: EdgeInsets.zero,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
-                  child: Column(
+              padding: const EdgeInsets.only(right: 8),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: updatingAvailability
+                    ? null
+                    : () => setProviderAvailability(!providerAvailable),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: providerAvailable
+                        ? AppTheme.successSoft
+                        : AppTheme.warningBg,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: providerAvailable
+                          ? AppTheme.success.withValues(alpha: 0.25)
+                          : AppTheme.warningText.withValues(alpha: 0.25),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      DropdownButtonFormField<String?>(
-                        initialValue: listingType,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Ad category',
-                          isDense: true,
-                          contentPadding: EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: providerAvailable
+                              ? AppTheme.success
+                              : AppTheme.warningText,
+                          shape: BoxShape.circle,
                         ),
-                        items: [
-                          const DropdownMenuItem<String?>(
-                            value: null,
-                            child: Text('All categories'),
-                          ),
-                          ...listingTypes.entries.map(
-                            (entry) => DropdownMenuItem<String?>(
-                              value: entry.key,
-                              child: Text(entry.value),
-                            ),
-                          ),
-                        ],
-                        onChanged: loading
-                            ? null
-                            : (value) =>
-                                setState(() => listingType = value),
                       ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: DropdownButtonFormField<String?>(
-                              initialValue: category,
-                              isExpanded: true,
-                              decoration: const InputDecoration(
-                                labelText: 'Vehicle type',
-                                isDense: true,
-                                contentPadding: EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 10,
-                                ),
-                              ),
-                              items: [
-                                const DropdownMenuItem<String?>(
-                                  value: null,
-                                  child: Text('All vehicles'),
-                                ),
-                                ...categories.entries.map(
-                                  (entry) => DropdownMenuItem<String?>(
-                                    value: entry.key,
-                                    child: Text(entry.value),
-                                  ),
-                                ),
-                              ],
-                              onChanged: loading
-                                  ? null
-                                  : (value) => setState(() => category = value),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          IconButton.filled(
-                            tooltip: 'Search nearby',
-                            onPressed: loading ? null : load,
-                            icon: loading
-                                ? const SizedBox.square(
-                                    dimension: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : const Icon(Icons.search),
-                          ),
-                        ],
-                      ),
-                      Row(
-                        children: [
-                          SizedBox(
-                            width: 58,
-                            child: Text(
-                              '${radius.round()} km',
-                              style: Theme.of(context).textTheme.labelLarge,
-                            ),
-                          ),
-                          Expanded(
-                            child: Slider(
-                              value: radius,
-                              min: 1,
-                              max: 100,
-                              divisions: 99,
-                              label: '${radius.round()} km',
-                              onChanged: loading
-                                  ? null
-                                  : (value) => setState(() => radius = value),
-                            ),
-                          ),
-                        ],
+                      const SizedBox(width: 6),
+                      Text(
+                        providerAvailable ? 'Online' : 'Busy',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: providerAvailable
+                              ? AppTheme.success
+                              : AppTheme.warningText,
+                        ),
                       ),
                     ],
                   ),
                 ),
               ),
             ),
-            const SizedBox(height: 12),
-            Expanded(
-              child: RefreshIndicator(
-                onRefresh: load,
-                child: ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
-                  children: [
-                    if (message != null)
-                      Container(
-                        margin: const EdgeInsets.symmetric(vertical: 12),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .secondaryContainer,
-                            borderRadius: BorderRadius.circular(12)),
-                        child: Text(message!),
+          IconButton(
+            tooltip: 'Search all listings',
+            onPressed: () => context.go('/search'),
+            icon: const Icon(Icons.search),
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: AppTheme.primary,
+        foregroundColor: Colors.white,
+        onPressed: () => context.push('/provider/new'),
+        icon: const Icon(Icons.add),
+        label: const Text('List vehicle'),
+      ),
+      bottomNavigationBar: const AppBottomNav(currentIndex: 0),
+      body: Column(
+        children: [
+          Container(
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              border: Border(bottom: BorderSide(color: AppTheme.cardBorder)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Service type pills
+                SizedBox(
+                  height: 44,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: const Text('All services'),
+                          selected: listingType == null,
+                          onSelected: loading
+                              ? null
+                              : (_) {
+                                  setState(() => listingType = null);
+                                  load();
+                                },
+                        ),
                       ),
-                    Row(children: [
-                      Text('Nearby listings',
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleLarge
-                              ?.copyWith(fontWeight: FontWeight.bold)),
-                      const Spacer(),
-                      TextButton(onPressed: load, child: const Text('Refresh')),
-                    ]),
-                    if (loading)
-                      ...List.generate(
-                          3,
-                          (_) => const Padding(
-                              padding: EdgeInsets.only(bottom: 12),
-                              child: LinearProgressIndicator()))
-                    else if (items.isEmpty)
-                      const Padding(
-                          padding: EdgeInsets.all(32),
-                          child: Center(
-                              child: Text(
-                                  'No active listings found in this area.')))
-                    else
-                      ...items.map((item) => Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: ListingCard(listing: item))),
-                  ],
+                      ...VehicleCategoryMeta.listingTypeShort.entries.map(
+                        (entry) => Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text(entry.value),
+                            selected: listingType == entry.key,
+                            onSelected: loading
+                                ? null
+                                : (selected) {
+                                    setState(() => listingType =
+                                        selected ? entry.key : null);
+                                    load();
+                                  },
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
+                const SizedBox(height: 6),
+                // Vehicle categories horizontal rail
+                SizedBox(
+                  height: 42,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: FilterChip(
+                          avatar: const Icon(Icons.apps_rounded, size: 16),
+                          label: const Text('All vehicles'),
+                          selected: category == null,
+                          showCheckmark: false,
+                          onSelected: loading
+                              ? null
+                              : (_) {
+                                  setState(() => category = null);
+                                  load();
+                                },
+                        ),
+                      ),
+                      ...VehicleCategoryMeta.categories.entries.map(
+                        (entry) => Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: FilterChip(
+                            avatar: Icon(
+                              VehicleCategoryMeta.iconForSlug(entry.key),
+                              size: 16,
+                            ),
+                            label: Text(entry.value),
+                            selected: category == entry.key,
+                            showCheckmark: false,
+                            onSelected: loading
+                                ? null
+                                : (selected) {
+                                    setState(() =>
+                                        category = selected ? entry.key : null);
+                                    load();
+                                  },
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+                  child: Row(
+                    children: [
+                      InkWell(
+                        onTap: loading ? null : openRadiusSheet,
+                        borderRadius: BorderRadius.circular(999),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppTheme.primarySoft,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.radar,
+                                size: 15,
+                                color: AppTheme.primary,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                'Within ${radius.round()} km',
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTheme.primary,
+                                ),
+                              ),
+                              const SizedBox(width: 2),
+                              const Icon(
+                                Icons.keyboard_arrow_down,
+                                size: 16,
+                                color: AppTheme.primary,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      if (!loading && errorMessage == null)
+                        Text(
+                          '${items.length} ${items.length == 1 ? 'listing' : 'listings'}',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.mutedInk,
+                          ),
+                        ),
+                      const Spacer(),
+                      if (hasActiveFilters)
+                        TextButton(
+                          onPressed: loading ? null : resetFilters,
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          child: const Text('Reset'),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: load,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 100),
+                children: [
+                  if (message != null)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppTheme.warningBg,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: AppTheme.warningText.withValues(alpha: 0.22),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.location_off_outlined,
+                            size: 18,
+                            color: AppTheme.warningText,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              message!,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: AppTheme.warningText,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: loading ? null : load,
+                            child: const Text('Retry GPS'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (loading)
+                    const ListingSkeletonList()
+                  else if (errorMessage != null)
+                    ErrorStateView(message: errorMessage!, onRetry: load)
+                  else if (items.isEmpty)
+                    EmptyStateView(
+                      icon: Icons.directions_car_outlined,
+                      title: 'No vehicles found nearby',
+                      subtitle:
+                          'Try expanding your search radius beyond ${radius.round()} km or clearing filters.',
+                      actionLabel:
+                          radius < 50 ? 'Expand to 50 km' : 'Reset filters',
+                      onAction: () {
+                        if (radius < 50) {
+                          setState(() => radius = 50);
+                          load();
+                        } else {
+                          resetFilters();
+                        }
+                      },
+                    )
+                  else
+                    ...items.map(
+                      (item) => Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: ListingCard(listing: item),
+                      ),
+                    ),
+                ],
               ),
             ),
-          ],
-        ),
-      );
+          ),
+        ],
+      ),
+    );
+  }
 }
